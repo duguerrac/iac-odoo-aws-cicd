@@ -15,6 +15,8 @@ locals {
   account_id = data.aws_caller_identity.current.account_id
   bucket     = "${var.project_name}-tfstate-${local.account_id}"
   repo       = "${var.github_owner}/${var.github_repo}"
+  # GitHub emite el sub con IDs numericos (inmutable); si no se indica, se usa el formato por nombre
+  sub_prefix = coalesce(var.github_sub_prefix, "repo:${local.repo}")
 }
 
 # ---------------------------------------------------------------------------
@@ -134,7 +136,7 @@ data "aws_iam_policy_document" "trust_plan" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${local.repo}:pull_request"]
+      values   = ["${local.sub_prefix}:pull_request"]
     }
   }
 }
@@ -168,7 +170,7 @@ data "aws_iam_policy_document" "trust_apply" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${local.repo}:environment:production"]
+      values   = ["${local.sub_prefix}:environment:production"]
     }
   }
 }

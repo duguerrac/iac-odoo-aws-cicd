@@ -20,3 +20,9 @@ variable "github_repo" {
   type        = string
   default     = "iac-odoo-aws-cicd"
 }
+
+variable "github_sub_prefix" {
+  description = "Prefijo del claim sub de OIDC. GitHub lo emite inmutable (con los IDs numericos): gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix. Si es null se usa repo:OWNER/REPO"
+  type        = string
+  default     = null
+}
