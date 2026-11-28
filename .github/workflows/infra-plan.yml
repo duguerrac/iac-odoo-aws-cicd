@@ -1,0 +1,105 @@
+# Pull request a main (archivos en infra/**):
+# fmt -> init -> validate -> tflint -> trivy (informativo) -> plan
+# El plan queda en el resumen del job, como comentario del PR y como artefacto.
+name: infra-plan
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - ".github/workflows/infra-*.yml"
+
+permissions:
+  id-token: write # OIDC hacia AWS
+  contents: read
+  pull-requests: write # comentario con el plan
+
+concurrency:
+  group: infra-plan-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TF_VERSION: "1.9.8"
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
+
+defaults:
+  run:
+    working-directory: infra
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: fmt
+        run: terraform fmt -check -recursive -diff
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN_PLAN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: init
+        run: terraform init -backend-config="bucket=${{ vars.STATE_BUCKET }}"
+
+      - name: validate
+        run: terraform validate
+
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: v0.53.0
+
+      - name: tflint
+        run: tflint --init && tflint --recursive --config="$(pwd)/.tflint.hcl"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: trivy (informativo, no bloquea)
+        uses: aquasecurity/trivy-action@0.28.0
+        continue-on-error: true
+        with:
+          scan-type: config
+          scan-ref: infra
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+
+      # -lock=false: un plan de PR nunca debe bloquear un apply que corra sobre main
+      - name: plan
+        run: |
+          set -o pipefail
+          terraform plan -var-file=env/prod.tfvars -lock=false -no-color -out=tfplan | tee plan.txt
+          {
+            echo "## Resultado de terraform plan"
+            echo '```'
+            grep -E "^(Plan:|No changes)" plan.txt || echo "Sin resumen"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-pr-${{ github.event.number }}
+          path: infra/plan.txt
+
+      - name: comentar el plan en el PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const plan = fs.readFileSync('infra/plan.txt', 'utf8');
+            const resumen = (plan.match(/^(Plan:.*|No changes.*)$/m) || ['Sin resumen'])[0];
+            const body = `### terraform plan\n**${resumen}**\n\n<details><summary>Ver plan completo</summary>\n\n\`\`\`\n${plan.slice(0, 60000)}\n\`\`\`\n</details>`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
