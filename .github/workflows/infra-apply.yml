@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "infra/**"
+  workflow_dispatch: # relanzar el apply a mano sobre main
 
 permissions:
   id-token: write
@@ -43,7 +44,6 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN_APPLY }}
           aws-region: ${{ vars.AWS_REGION }}
-          role-duration-seconds: 7200
 
       - name: init
         run: terraform init -backend-config="bucket=${{ vars.STATE_BUCKET }}"
